@@ -13,3 +13,7 @@ bcrypt<4.0
 python-multipart
 pydantic-settings
 email-validator
+earthengine-api
+google-api-python-client
+oauth2client
+supabase

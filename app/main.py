@@ -1,8 +1,13 @@
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi.params import Form
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from typing import List
 from datetime import timedelta
+
+from datetime import date
+from geoalchemy2.shape import to_shape
+from app import gee_analysis # Import the new GEE module
 
 # Import all necessary components from their new locations
 from app.schemas import schemas
@@ -12,6 +17,8 @@ from app.crud import crud_user, crud_claim, crud_dss, crud_assets
 from app.schemas import token as token_schema
 # CORRECTED IMPORT: Import the specific module that contains your models
 from app.models import db_models
+
+from app.supabase_client import supabase
 
 # CORRECTED USAGE: Use the imported module to create tables
 db_models.Base.metadata.create_all(bind=engine)
@@ -158,13 +165,53 @@ def read_claimants(
     return claimants
 
 # --- Claim Endpoints ---
+# --- Claim Endpoints (UPDATED create_claim endpoint) ---
+
 @app.post("/api/claims/", response_model=schemas.Claim)
 def create_claim(
-    claim: schemas.ClaimCreate, 
     db: Session = Depends(get_db),
-    current_user: db_models.User = Depends(get_current_user) # PROTECTED
+    document: UploadFile = File(...),
+    claim_data: str = Form(...),
+    current_user: db_models.User = Depends(get_current_user)
 ):
-    return crud_claim.create_claim(db=db, claim=claim)
+    """
+    Creates a new claim, uploading the PDF document to Supabase Storage.
+    The claim data (including form_details) should be a JSON string.
+    """
+    # 1. Parse the JSON string from the form data into our Pydantic model
+    try:
+        claim_create_model = schemas.ClaimCreate.model_validate_json(claim_data)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"Invalid claim data format: {e}")
+
+    # 2. Upload the file to Supabase Storage
+    try:
+        bucket_id = security.settings.SUPABASE_BUCKET_ID
+        # Create a unique path for the file in the bucket
+        file_path_in_bucket = f"documents/{claim_create_model.claimant_id}_{document.filename}"
+        
+        # Read file content into memory
+        file_content = document.file.read()
+        
+        # Upload the file
+        supabase.storage.from_(bucket_id).upload(
+            path=file_path_in_bucket,
+            file=file_content,
+            file_options={"content-type": document.content_type, "upsert": "true"} # upsert allows overwriting
+        )
+        
+        # Get the public URL for the uploaded file
+        public_url = supabase.storage.from_(bucket_id).get_public_url(file_path_in_bucket)
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to upload file to Supabase: {e}")
+
+    # 3. Assign the Supabase URL to the model before creating the DB record
+    claim_create_model.document_url = public_url
+
+    # 4. Create the claim in the database
+    db_claim = crud_claim.create_claim(db=db, claim=claim_create_model)
+    return db_claim
 
 @app.get("/api/claims/", response_model=List[schemas.Claim])
 def read_claims(
@@ -195,7 +242,7 @@ def read_assets(
     db: Session = Depends(get_db),
     current_user: db_models.User = Depends(get_current_user) # PROTECTED
 ):
-    assets = crud_asset.get_geo_assets(db, skip=skip, limit=limit)
+    assets = crud_assets.get_geo_assets(db, skip=skip, limit=limit)
     return assets
 
 # --- Government Scheme Endpoints ---
@@ -205,7 +252,7 @@ def create_scheme(
     db: Session = Depends(get_db),
     current_user: db_models.User = Depends(get_current_superuser) # PROTECTED (Superuser only)
 ):
-    return crud_scheme.create_scheme(db=db, scheme=scheme)
+    return crud_dss.create_scheme(db=db, scheme=scheme)
 
 @app.get("/api/schemes/", response_model=List[schemas.GovtScheme])
 def read_schemes(
@@ -214,7 +261,7 @@ def read_schemes(
     db: Session = Depends(get_db),
     current_user: db_models.User = Depends(get_current_user) # PROTECTED
 ):
-    schemes = crud_scheme.get_schemes(db, skip=skip, limit=limit)
+    schemes = crud_dss.get_schemes(db, skip=skip, limit=limit)
     return schemes
 
 # --- DSS Recommendation Endpoints ---
@@ -224,7 +271,7 @@ def read_recommendations_for_claim(
     db: Session = Depends(get_db),
     current_user: db_models.User = Depends(get_current_user) # PROTECTED
 ):
-    recommendations = crud_scheme.get_recommendations_for_claim(db, claim_id=claim_id)
+    recommendations = crud_dss.get_recommendations_for_claim(db, claim_id=claim_id)
     return recommendations
 
 @app.post("/api/recommendations/", response_model=schemas.DSSRecommendation)
@@ -233,5 +280,61 @@ def create_recommendation(
     db: Session = Depends(get_db),
     current_user: db_models.User = Depends(get_current_superuser) # PROTECTED (Superuser only)
 ):
-    return crud_scheme.create_recommendation(db=db, recommendation=recommendation)
+    return crud_dss.create_recommendation(db=db, recommendation=recommendation)
+
+# --- NEW: Geospatial Analysis Endpoints ---
+
+@app.post("/api/analysis/claim/{claim_id}", response_model=schemas.AnalysisResponse)
+def analyze_claim_land_cover(
+    claim_id: int,
+    db: Session = Depends(get_db),
+    current_user: db_models.User = Depends(get_current_superuser) # Superuser protected
+):
+    """
+    Triggers a Google Earth Engine analysis for the given claim's geometry.
+    Saves the analysis report to the database and returns the result.
+    """
+    # 1. Fetch the claim and its geometry
+    claim = crud_claim.get_claim(db=db, claim_id=claim_id)
+    if not claim:
+        raise HTTPException(status_code=404, detail="Claim not found")
+
+    # The geometry from the DB is a WKBElement, convert it to a Shapely object
+    claim_geometry = to_shape(claim.plot_geometry)
+
+    # 2. Run the GEE analysis
+    try:
+        analysis_result = gee_analysis.perform_gee_analysis(claim_geometry)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"GEE Analysis Failed: {e}")
+
+    # 3. Save the report to the database
+    report_data = schemas.AnalysisReportCreate(
+        claim_id=claim_id,
+        analysis_date=date.today(),
+        forest_percentage=analysis_result["stats"]["forest_percentage"],
+        water_percentage=analysis_result["stats"]["water_percentage"],
+        total_area_acres=analysis_result["stats"]["total_area_acres"],
+        gee_map_id=analysis_result["map_data"]["mapid"],
+        gee_map_token=analysis_result["map_data"]["token"]
+    )
+    crud_assets.create_analysis_report(db=db, report=report_data)
+
+    # 4. Return the result to the user
+    return analysis_result
+
+
+@app.get("/api/analysis/claim/{claim_id}/reports", response_model=List[schemas.AnalysisReport])
+def get_claim_analysis_reports(
+    claim_id: int,
+    db: Session = Depends(get_db),
+    current_user: db_models.User = Depends(get_current_user) # Protected
+):
+    """
+    Retrieves all historical analysis reports for a specific claim.
+    """
+    reports = crud_assets.get_analysis_reports_for_claim(db=db, claim_id=claim_id)
+    if not reports:
+        raise HTTPException(status_code=404, detail="No analysis reports found for this claim.")
+    return reports
 
