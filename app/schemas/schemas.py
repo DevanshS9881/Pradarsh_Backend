@@ -77,6 +77,7 @@ class ClaimBase(BaseModel):
     status: str
     claimed_area_acres: float
     filing_date: date
+    state: str
 
 class ClaimCreate(ClaimBase):
     claimant_id: int
@@ -108,6 +109,27 @@ class Claim(ClaimBase):
 
     class Config:
         from_attributes = True
+
+class Coordinate(BaseModel):
+    """Represents a single lat/lng coordinate pair."""
+    lat: float
+    lng: float
+
+class VillageClaim(BaseModel):
+    """Represents the data for a single claim within a village."""
+    village_name: str
+    claim_type: str
+    status: str
+    claimed_area_acres: float
+    filing_date: date
+    claim_id: int
+    claimant: Claimant  # Reuses the existing Claimant schema
+    coordinates: List[Coordinate]
+
+class DistrictData(BaseModel):
+    """Represents all the claims within a single district."""
+    district_name: str
+    villages: List[VillageClaim]        
         
 # --- GeoAsset Schemas ---
 class GeoAssetBase(BaseModel):

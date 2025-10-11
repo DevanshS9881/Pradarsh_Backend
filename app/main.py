@@ -1,8 +1,9 @@
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.params import Form
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List , Optional,Dict
 from datetime import timedelta
 
 from datetime import date
@@ -24,6 +25,14 @@ from app.supabase_client import supabase
 db_models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="FRA DSS API with Authentication")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allows all origins
+    allow_credentials=True,
+    allow_methods=["*"],  # Allows all methods
+    allow_headers=["*"],  # Allows all headers
+)
 
 # Dependency to get a DB session
 def get_db():
@@ -338,3 +347,11 @@ def get_claim_analysis_reports(
         raise HTTPException(status_code=404, detail="No analysis reports found for this claim.")
     return reports
 
+# --- NEW: Endpoint for Grouped FRA Area Data ---
+@app.get("/api/fra_areas/", response_model=Dict[str, List[schemas.DistrictData]])
+def read_fra_areas_grouped(
+    db: Session = Depends(get_db),
+    current_user: db_models.User = Depends(get_current_user)
+):
+    grouped_data = crud_claim.get_formatted_fra_areas(db)
+    return grouped_data

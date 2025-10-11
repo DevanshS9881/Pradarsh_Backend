@@ -64,6 +64,7 @@ class Claim(Base):
     plot_geometry = Column(Geometry('POLYGON', srid=4326))
     form_details = Column(JSON) 
     document_url = Column(String, nullable=True)
+    state = Column(String, index=True)
     claimant = relationship("Claimant", back_populates="claims")
     recommendations = relationship("DSSRecommendation", back_populates="claim")
     analysis_reports = relationship("AnalysisReport", back_populates="claim")
