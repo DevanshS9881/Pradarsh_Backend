@@ -3,6 +3,10 @@ from shapely.geometry import shape
 from geoalchemy2.shape import to_shape
 from app.models import db_models
 from app.schemas import schemas
+
+from collections import defaultdict
+from typing import List
+
 # --- Claimant CRUD ---
 def get_claimant(db: Session, claimant_id: int):
     """
@@ -71,54 +75,66 @@ def create_claim(db: Session, claim: schemas.ClaimCreate):
 
 # --- NEW: Function to get data grouped for the frontend ---
 
+
 def get_formatted_fra_areas(db: Session):
     """
-    Fetches all claims and transforms them into a nested dictionary
-    grouped by state and district, formatted for the frontend visualization.
+    Fetches all claims and transforms them into an array-based nested structure:
+    {
+        "West Bengal": [
+            {
+                "Paschim Bardhaman": [
+                    {
+                        "Raniganj": [ { claim1 }, { claim2 }, ... ]
+                    },
+                    {
+                        "Andal": [ { claim1 }, { claim2 }, ... ]
+                    }
+                ]
+            },
+            {
+                "Bankura": [ ... ]
+            }
+        ],
+        "Odisha": [
+            ...
+        ]
+    }
     """
-    # Eagerly load the claimant data along with the claims
     all_claims = db.query(db_models.Claim).options(joinedload(db_models.Claim.claimant)).all()
     
-    fra_areas = {}
+    # Temporary nested dict for grouping
+    grouped = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
 
+    # Group data: state → district → village → [claims]
     for claim in all_claims:
         state = claim.state
-        # Safely get district and village from the JSON form_details
         district = claim.form_details.get("district", "Unknown District")
-        village = claim.form_details.get("village", claim.claimant.claimant_name) # Fallback to claimant name
+        village = claim.form_details.get("village", "Unknown Village")
 
-        # Convert geometry from WKBElement to a Shapely object, then to lat/lng format
         claim_shape = to_shape(claim.plot_geometry)
         coordinates = [{"lat": y, "lng": x} for x, y in claim_shape.exterior.coords]
 
-        # Use the Pydantic model to structure the village-level data
-        village_claim_data = schemas.VillageClaim(
-            village_name=village,
+        claim_detail_data = schemas.ClaimDetail(
             claim_type=claim.claim_type,
             status=claim.status,
             claimed_area_acres=claim.claimed_area_acres,
             filing_date=claim.filing_date,
             claim_id=claim.claim_id,
-            claimant=claim.claimant, # Pass the ORM object directly
+            claimant=claim.claimant,
             coordinates=coordinates
         )
 
-        # Build the nested dictionary structure
-        if state not in fra_areas:
-            fra_areas[state] = []
+        grouped[state][district][village].append(claim_detail_data.model_dump())
 
-        # Find if a dictionary for this district already exists
-        district_entry = next((d for d in fra_areas[state] if d["district_name"] == district), None)
+    # Convert nested dicts to array-based structure
+    fra_areas = {}
+    for state, districts in grouped.items():
+        state_list = []
+        for district, villages in districts.items():
+            district_list = []
+            for village, claims in villages.items():
+                district_list.append({village: claims})
+            state_list.append({district: district_list})
+        fra_areas[state] = state_list
 
-        if district_entry:
-            # If the district exists, append the new village claim
-            district_entry["villages"].append(village_claim_data.model_dump())
-        else:
-            # If the district doesn't exist, create a new entry for it
-            fra_areas[state].append({
-                "district_name": district,
-                "villages": [village_claim_data.model_dump()]
-            })
-            
     return fra_areas
-

@@ -21,6 +21,8 @@ from app.models import db_models
 
 from app.supabase_client import supabase
 
+from typing import Any
+
 # CORRECTED USAGE: Use the imported module to create tables
 db_models.Base.metadata.create_all(bind=engine)
 
@@ -348,7 +350,7 @@ def get_claim_analysis_reports(
     return reports
 
 # --- NEW: Endpoint for Grouped FRA Area Data ---
-@app.get("/api/fra_areas/", response_model=Dict[str, List[schemas.DistrictData]])
+@app.get("/api/fra_areas/", response_model=Dict[str, Any])
 def read_fra_areas_grouped(
     db: Session = Depends(get_db),
     current_user: db_models.User = Depends(get_current_user)

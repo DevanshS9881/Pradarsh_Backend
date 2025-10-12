@@ -5,12 +5,11 @@ from geoalchemy2.elements import WKBElement
 from geoalchemy2.shape import to_shape
 from shapely.geometry import mapping
 
-# --- Base Schemas ---
+# --- (All existing schemas for User, Claimant, etc. remain unchanged) ---
 class GeoJSONPolygon(BaseModel):
     type: str = "Polygon"
     coordinates: List[List[List[float]]]
 
-# --- User Schemas ---
 class UserBase(BaseModel):
     email: EmailStr
     full_name: Optional[str] = None
@@ -32,7 +31,6 @@ class User(UserBase):
     class Config:
         from_attributes = True
 
-# --- Claimant Schemas ---
 class ClaimantBase(BaseModel):
     claimant_name: str
     claimant_type: str
@@ -48,13 +46,11 @@ class Claimant(ClaimantBase):
     class Config:
         from_attributes = True
 
-# --- NEW: Specific Form Detail Schemas ---
-
 class IFRFormDetails(BaseModel):
-    """ Pydantic model for Individual Forest Rights form data. """
     spouse_name: Optional[str] = None
     parent_name: str
     address: str
+    village: str
     gram_panchayat: str
     tehsil: str
     district: str
@@ -63,17 +59,15 @@ class IFRFormDetails(BaseModel):
     family_members: Optional[List[Dict[str, Any]]] = None
 
 class CFRFormDetails(BaseModel):
-    """ Pydantic model for Community Forest Rights form data. """
-    is_fdst_community: bool # Forest Dwelling Scheduled Tribe
-    is_otfd_community: bool # Other Traditional Forest Dweller
+    village: str
+    is_fdst_community: bool
+    is_otfd_community: bool
     gram_panchayat: str
     tehsil: str
     district: str
 
-# --- Claim Schemas (UPDATED) ---
-
 class ClaimBase(BaseModel):
-    claim_type: str # Should be 'IFR' or 'CFR'
+    claim_type: str
     status: str
     claimed_area_acres: float
     filing_date: date
@@ -82,22 +76,14 @@ class ClaimBase(BaseModel):
 class ClaimCreate(ClaimBase):
     claimant_id: int
     plot_geometry: GeoJSONPolygon
-    
-    # NEW: The URL for the PDF, provided upon creation
     document_url: Optional[str] = None
-    
-    # NEW: Use a Union to validate against either IFR or CFR form details
     form_details: Union[IFRFormDetails, CFRFormDetails]
 
 class Claim(ClaimBase):
     claim_id: int
     claimant: Claimant
     plot_geometry: GeoJSONPolygon
-    
-    # NEW: form_details will be included in the response
     form_details: Dict[str, Any] 
-    
-    # NEW: document_url will be in the response
     document_url: Optional[str] = None
 
     @field_validator('plot_geometry', mode='before')
@@ -110,30 +96,39 @@ class Claim(ClaimBase):
     class Config:
         from_attributes = True
 
+# --- NEW: Schemas for the Deeply Nested FRA Areas API Response ---
+
 class Coordinate(BaseModel):
     """Represents a single lat/lng coordinate pair."""
     lat: float
     lng: float
 
-class VillageClaim(BaseModel):
-    """Represents the data for a single claim within a village."""
-    village_name: str
+class ClaimDetail(BaseModel):
+    """Represents the data for a single claim in the final list."""
     claim_type: str
     status: str
     claimed_area_acres: float
     filing_date: date
     claim_id: int
-    claimant: Claimant  # Reuses the existing Claimant schema
+    claimant: Claimant
     coordinates: List[Coordinate]
 
+class VillageData(BaseModel):
+    """Represents a village and all the claims within it."""
+    village_name: str
+    claims: List[ClaimDetail]
+
 class DistrictData(BaseModel):
-    """Represents all the claims within a single district."""
+    """Represents a district and all the villages within it."""
     district_name: str
-    villages: List[VillageClaim]        
-        
-# --- GeoAsset Schemas ---
+    villages: List[VillageData]
+
+# Note: The VillageClaim and DistrictData models are no longer needed for this structure.
+
+# --- (Rest of your schemas for GeoAsset, Analysis, etc. remain unchanged) ---
 class GeoAssetBase(BaseModel):
     asset_type: str
+    detection_source: Optional[str] = None
     
 class GeoAssetCreate(GeoAssetBase):
     asset_geometry: GeoJSONPolygon
@@ -151,37 +146,7 @@ class GeoAsset(GeoAssetBase):
         
     class Config:
         from_attributes = True
-
-# --- Government Scheme Schemas ---
-class GovtSchemeBase(BaseModel):
-    scheme_name: str
-    description: Optional[str] = None
-    eligibility_rules: Optional[dict] = None
-
-class GovtSchemeCreate(GovtSchemeBase):
-    pass
-
-class GovtScheme(GovtSchemeBase):
-    scheme_id: int
-    class Config:
-        from_attributes = True
-
-# --- DSS Recommendation Schemas ---
-class DSSRecommendationBase(BaseModel):
-    reasoning: Optional[str] = None
-
-class DSSRecommendationCreate(DSSRecommendationBase):
-    claim_id: int
-    scheme_id: int
-
-class DSSRecommendation(DSSRecommendationBase):
-    recommendation_id: int
-    claim_id: int
-    scheme: GovtScheme
-    class Config:
-        from_attributes = True
-
-# --- GEE Analysis Schemas ---
+        
 class AnalysisStats(BaseModel):
     forest_percentage: float
     water_percentage: float
@@ -209,6 +174,33 @@ class AnalysisReportCreate(AnalysisReportBase):
 
 class AnalysisReport(AnalysisReportBase):
     id: int
+    class Config:
+        from_attributes = True
+
+class GovtSchemeBase(BaseModel):
+    scheme_name: str
+    description: Optional[str] = None
+    eligibility_rules: Optional[dict] = None
+
+class GovtSchemeCreate(GovtSchemeBase):
+    pass
+
+class GovtScheme(GovtSchemeBase):
+    scheme_id: int
+    class Config:
+        from_attributes = True
+
+class DSSRecommendationBase(BaseModel):
+    reasoning: Optional[str] = None
+
+class DSSRecommendationCreate(DSSRecommendationBase):
+    claim_id: int
+    scheme_id: int
+
+class DSSRecommendation(DSSRecommendationBase):
+    recommendation_id: int
+    claim_id: int
+    scheme: GovtScheme
     class Config:
         from_attributes = True
 

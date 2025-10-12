@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal, engine
 from app.models import db_models
 from app.schemas import schemas
-from app.crud import crud_user, crud_claim, crud_dss, crud_assets
+from app.crud import crud_user, crud_claim, crud_dss
 from app.core.config import settings
 
 # Configure logging
@@ -17,8 +17,7 @@ logger = logging.getLogger(__name__)
 def seed_database():
     """
     Wipes and populates the database with a consistent set of dummy data,
-    including detailed IFR/CFR forms with state/district/village info,
-    and the initial superuser.
+    including multiple claims per village to test grouping logic.
     """
     db = SessionLocal()
 
@@ -49,7 +48,8 @@ def seed_database():
             schemas.ClaimantCreate(claimant_name="Priya Deshmukh", claimant_type="INDIVIDUAL", village_id=101, mobile_number="9876543210"),
             schemas.ClaimantCreate(claimant_name="Andal Gram Panchayat", claimant_type="COMMUNITY", village_id=105, mobile_number=None),
             schemas.ClaimantCreate(claimant_name="Suresh Murmu", claimant_type="INDIVIDUAL", village_id=212, mobile_number="9876543211"),
-            schemas.ClaimantCreate(claimant_name="Jhilimili Forest Community", claimant_type="COMMUNITY", village_id=210, mobile_number=None),
+            # --- NEW: Added another claimant for Raniganj village ---
+            schemas.ClaimantCreate(claimant_name="Amit Roy", claimant_type="INDIVIDUAL", village_id=101, mobile_number="9876543215"),
         ]
 
         created_claimants = {}
@@ -74,9 +74,23 @@ def seed_database():
         )
         crud_claim.create_claim(db, claim=claim1)
 
+        # --- NEW: Add a second claim for the same village (Raniganj) ---
+        ifr_details_wb2 = schemas.IFRFormDetails(
+            parent_name="Bimal Roy", address="Raniganj, Asansol", village="Raniganj",
+            gram_panchayat="Raniganj GP", tehsil="Asansol Sadar", district="Paschim Bardhaman",
+            is_scheduled_tribe=False, is_other_traditional_forest_dweller=True
+        )
+        claim_wb2 = schemas.ClaimCreate(
+            claimant_id=created_claimants["Amit Roy"].claimant_id, claim_type="IFR", status="PENDING",
+            claimed_area_acres=3.0, filing_date=date(2022, 11, 30), state="West Bengal",
+            plot_geometry={"type": "Polygon", "coordinates": [[[87.125, 23.615], [87.145, 23.625], [87.155, 23.605], [87.135, 23.595], [87.125, 23.615]]]},
+            document_url="https://example.com/docs/claim_wb2.pdf", form_details=ifr_details_wb2
+        )
+        crud_claim.create_claim(db, claim=claim_wb2)
+
         cfr_details_wb1 = schemas.CFRFormDetails(
             village="Andal", gram_panchayat="Andal GP", tehsil="Durgapur", district="Paschim Bardhaman",
-            is_fdst_community=True, is_otfd_community=False
+            is_fdst_community=True, is_otfd_community=False,
         )
         claim2 = schemas.ClaimCreate(
             claimant_id=created_claimants["Andal Gram Panchayat"].claimant_id, claim_type="CFR", status="PENDING",
