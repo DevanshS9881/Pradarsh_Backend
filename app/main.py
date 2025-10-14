@@ -5,10 +5,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from typing import List , Optional,Dict
 from datetime import timedelta
-
+from fastapi import File, UploadFile
+from app.ocr_parser import perform_ocr, parse_form_text, FormDetails
 from datetime import date
 from geoalchemy2.shape import to_shape
 from app import gee_analysis # Import the new GEE module
+import io
+import os
+from PIL import Image
+import pytesseract
 
 # Import all necessary components from their new locations
 from app.schemas import schemas
@@ -35,6 +40,10 @@ app.add_middleware(
     allow_methods=["*"],  # Allows all methods
     allow_headers=["*"],  # Allows all headers
 )
+print(os.environ["PATH"])
+pytesseract.pytesseract.tesseract_cmd = r"/usr/bin/tesseract"
+
+
 
 # Dependency to get a DB session
 def get_db():
@@ -357,3 +366,47 @@ def read_fra_areas_grouped(
 ):
     grouped_data = crud_claim.get_formatted_fra_areas(db)
     return grouped_data
+
+
+@app.post("/api/ocr/parse-claim-form", response_model=FormDetails)
+async def parse_claim_form_with_ocr(file: UploadFile = File(...)):
+    file_content = await file.read()
+
+    try:
+        document = perform_ocr(file_content=file_content, mime_type=file.content_type)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error processing document: {e}")
+
+    if not document.entities:
+        raise HTTPException(status_code=400, detail="No form fields detected. Check the image quality or processor.")
+
+    return parse_form_text(document)
+
+@app.post("/ocr", summary="Perform OCR on an image", description="Upload an image file to extract text.")
+async def perform_ocr(image: UploadFile = File(..., description="The image file to process.")):
+    """
+    Performs OCR on an uploaded image file.
+    
+    - *image*: The image file uploaded as multipart/form-data.
+    """
+    # Read the image content from the uploaded file
+    file_contents = await image.read()
+
+    # Verify that the uploaded file is an image
+    if not image.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="File provided is not an image.")
+
+    try:
+        # Use Pillow to open the image from the in-memory bytes
+        img = Image.open(io.BytesIO(file_contents))
+
+        # Perform OCR using pytesseract
+        # The Tesseract call itself is synchronous (blocking)
+        extracted_text = pytesseract.image_to_string(img)
+
+        # Return the extracted text
+        return {"filename": image.filename, "text": extracted_text}
+
+    except Exception as e:
+        # Raise an exception if anything goes wrong
+        raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
