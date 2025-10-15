@@ -11,7 +11,7 @@ class GeoJSONPolygon(BaseModel):
     type: str = "Polygon"
     coordinates: List[List[List[float]]]
 
-# --- NEW: User Schemas for Authentication ---
+# --- User Schemas for Authentication ---
 class UserBase(BaseModel):
     email: EmailStr
     full_name: Optional[str] = None
@@ -19,7 +19,7 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str
-    claimant_id: int # Required for a normal user to link to their record
+    claimant_id: int 
 
 class OfficialCreate(UserBase):
     password: str
@@ -42,8 +42,9 @@ class ClaimantBase(BaseModel):
     claimant_name: str
     claimant_type: str
     village_id: int
-    # --- NEW: Mobile number field added ---
     mobile_number: Optional[str] = None
+    
+    # --- LOCATION FIELD REMOVED FROM HERE --- 🗑️
 
 class ClaimantCreate(ClaimantBase):
     pass
@@ -63,18 +64,30 @@ class ClaimBase(BaseModel):
 
 class ClaimCreate(ClaimBase):
     claimant_id: int
-    plot_geometry: GeoJSONPolygon # Expect GeoJSON for creation
+    plot_geometry: GeoJSONPolygon
+    
+    # --- LOCATION FIELD ADDED HERE --- 📍
+    # Accepts location as a list: [longitude, latitude]
+    location: Optional[List[float]] = None
 
 class Claim(ClaimBase):
     claim_id: int
     claimant: Claimant
     plot_geometry: GeoJSONPolygon
 
-    @field_validator('plot_geometry', mode='before')
+    # --- LOCATION FIELD ALSO ADDED HERE ---
+    location: Optional[List[float]] = None
+
+    @field_validator('plot_geometry', 'location', mode='before')
     @classmethod
     def convert_wkb_to_geojson(cls, v):
         if isinstance(v, WKBElement):
-            return mapping(to_shape(v))
+            # to_shape converts WKB to a Shapely object, mapping converts it to a GeoJSON dict
+            shape_obj = to_shape(v)
+            if shape_obj.geom_type == 'Point':
+                return list(shape_obj.coords)[0]
+            elif shape_obj.geom_type == 'Polygon':
+                return mapping(shape_obj)
         return v
 
     class Config:

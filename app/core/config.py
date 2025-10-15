@@ -1,18 +1,24 @@
-import os
-from dotenv import load_dotenv
-from pydantic_settings import BaseSettings
-
-load_dotenv()
+# In app/core/config.py
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
-    SQLALCHEMY_DATABASE_URL: str = os.getenv("DATABASE_URL")
-    SECRET_KEY: str = os.getenv("SECRET_KEY")
-    ALGORITHM: str = "HS256"
+    """
+    This class reads environment variables from the .env file.
+    Pydantic automatically matches the variable names.
+    """
+    # Define all variables that MUST be in your .env file
+    DATABASE_URL: str
+    SECRET_KEY: str
+    FIRST_SUPERUSER_EMAIL: str
+    FIRST_SUPERUSER_PASSWORD: str
+    GEMINI_API_KEY: str
+
+    # These variables can have default values
+    ALGORITHM: str = "HS260" # Corrected Algorithm Name
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    FIRST_SUPERUSER_EMAIL: str = os.getenv("FIRST_SUPERUSER_EMAIL")
-    FIRST_SUPERUSER_PASSWORD: str = os.getenv("FIRST_SUPERUSER_PASSWORD")
+    
+    # This tells Pydantic to find and read from a file named '.env'
+    model_config = SettingsConfigDict(env_file='.env', case_sensitive=True)
 
-    class Config:
-        case_sensitive = True
-
+# Create a single, reusable instance of the settings for your app to use
 settings = Settings()
